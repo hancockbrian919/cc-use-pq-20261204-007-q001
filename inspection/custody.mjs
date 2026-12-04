@@ -22,7 +22,8 @@ function checkVersion(state, actor, slot, station) {
     detail?.trial === slot.confirmation.trial && detail?.proof === slot.confirmation.proof,
   'slot_custody', '槽位与原批准、启用和复核记录不匹配');
   const proof = proofView(state, actor, { station: station.id, plan: plan.id });
-  return { basis: 'reviewed-trial', release: release.id, plan: plan.id, approvedBy: plan.approval.actor,
+  return { basis: 'reviewed-trial', release: release.id, plan: plan.id, protocol: slot.confirmation.protocol,
+    approvedBy: plan.approval.actor,
     confirmedBy: detail.confirmedBy, confirmed: detail.confirmed, proof, usableRelease: releaseAvailable(state, release) };
 }
 

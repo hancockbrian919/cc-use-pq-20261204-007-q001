@@ -1,8 +1,10 @@
 import { approvePlan, expandPlan, planOf, submitPlan } from '../campaign/plan.mjs';
-import { activateTrial, stageBundle } from '../campaign/staging.mjs';
-import { acceptRelease } from '../catalog/releases.mjs';
+import { activateTrial, recordExpansionEvidence, recertifyStation, stageBundle } from '../campaign/staging.mjs';
+import { acceptRelease, recertifyRelease } from '../catalog/releases.mjs';
+import { approveProtocol } from '../catalog/protocols.mjs';
 import { cancelPlan, haltExpansion, quarantineKey, quarantineRelease, stopTrial, sweepPool } from '../maintenance/incidents.mjs';
 import { clearStation, isolateStation } from '../maintenance/isolation.mjs';
+
 import { recoverFactory, unwind } from '../maintenance/recovery.mjs';
 import { confirmTrial, recordObservation } from '../observations/receipt.mjs';
 import { ensure, fields, named, own, time } from '../protocol/value.mjs';
@@ -26,7 +28,10 @@ const handlers = {
   'withdraw-key': quarantineKey,
   'enroll-station': enrollStation,
   'rebind-station': rebindStation,
+  'approve-protocol': approveProtocol,
   'accept-release': acceptRelease,
+  'recertify-release': recertifyRelease,
+  'recertify-station': recertifyStation,
   'quarantine-release': quarantineRelease,
   'submit-plan': submitPlan,
   'approve-plan': approvePlan,
@@ -34,6 +39,7 @@ const handlers = {
   'cancel-plan': cancelPlan,
   'stage': stageBundle,
   'activate': activateTrial,
+  'supplement': recordExpansionEvidence,
   'observe': observe,
   'confirm': confirmTrial,
   'stop-trial': stopTrial,
@@ -53,7 +59,8 @@ export function transition(state, entry) {
     fields(material, ['kind', 'roster']);
     ensure(material.kind === 'initialize', 'initialization', '请先登记台账名册');
     const roster = loadRoster(material.roster);
-    const first = { roster, now, keys: {}, releases: {}, stations: {}, plans: {}, factoryProofs: {}, isolations: {}, clearanceProofs: {} };
+    const first = { roster, now, protocols: {}, keys: {}, releases: {}, stations: {}, plans: {}, factoryProofs: {},
+      isolations: {}, clearanceProofs: {} };
     permit(first, actor, 'admin');
     return { state: first, answer: { site: roster.site, status: 'ready' } };
   }

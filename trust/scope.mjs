@@ -1,7 +1,6 @@
 import { ensure, fields, indexed, int, list, named, names, option, phrase } from '../protocol/value.mjs';
 
 const roles = ['admin', 'maintainer', 'controller', 'operator', 'auditor'];
-const measureKeys = ['latency', 'loss'];
 const global = new Set(['admin', 'auditor']);
 
 function family(raw) {
@@ -72,9 +71,4 @@ export function permit(state, actor, role, pool = null) {
 export function mayInspect(state, actor, pool) {
   const member = actorOf(state, actor);
   return member.roles.includes('auditor') || member.pools.includes(pool);
-}
-
-export function readThresholds(raw) {
-  fields(raw, measureKeys);
-  return { latency: int(raw.latency, 1, 12000), loss: int(raw.loss, 0, 9999) };
 }

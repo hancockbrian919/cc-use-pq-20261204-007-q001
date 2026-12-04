@@ -1,5 +1,6 @@
-import { pilotTally, planLive, planOf, slotEntitlement } from '../campaign/plan.mjs';
-import { releaseAvailable, releaseOf } from '../catalog/releases.mjs';
+import { activityOpen, pilotEvidence, pilotTally, planLive, planOf, slotEntitlement } from '../campaign/plan.mjs';
+import { protocolAt, protocolView, protocolOf, protocolCalibers } from '../catalog/protocols.mjs';
+import { releaseAvailable, releaseCoverage, releaseOf } from '../catalog/releases.mjs';
 import { observationStatus } from '../observations/receipt.mjs';
 import { ensure, fields, named, option, own, page, stamp, time } from '../protocol/value.mjs';
 import { authenticate } from '../protocol/signature.mjs';
@@ -19,8 +20,8 @@ function stationView(state, actor, raw, at) {
   const station = stationOf(state, raw.station);
   scope(state, actor, station.pool);
   const trial = station.trial ? {
-    id: station.trial.id, activated: station.trial.activated, deadline: station.trial.deadline,
-    overdue: at >= station.trial.deadline, ...observationStatus(station.trial),
+    id: station.trial.id, protocol: station.trial.protocol, activated: station.trial.activated,
+    deadline: station.trial.deadline, overdue: at >= station.trial.deadline, ...observationStatus(station.trial),
   } : null;
   const slots = Object.fromEntries(Object.entries(station.slots).map(([slot, entry]) => [
     slot, entry ? { ...entry, available: availableSlot(state, entry) } : null,
@@ -56,9 +57,14 @@ function planView(state, actor, raw, at) {
   const rows = plan.cohort.map((id) => ({
     id, pilot: plan.pilots.includes(id), progress: stationProgress(own(plan.progress, id)),
   }));
-  return { id: plan.id, pool: plan.pool, release: plan.release, status: status(state, plan, at),
-    starts: plan.starts, ends: plan.ends, approval: plan.approval, expansion: plan.expansion, freeze: plan.freeze,
-    pilots: pilotTally(plan), ...page(rows, raw) };
+  const protocol = own(state.protocols, plan.protocol);
+  return { id: plan.id, pool: plan.pool, release: plan.release, protocol: plan.protocol,
+    protocolApplicable: Boolean(protocol && protocol.starts <= at && at < protocol.ends),
+    calibers: protocol ? protocolCalibers(protocol) : null,
+    status: status(state, plan, at), starts: plan.starts, ends: plan.ends, approval: plan.approval,
+    expansion: plan.expansion, freeze: plan.freeze, pilots: pilotTally(plan),
+    evidence: pilotEvidence(state, plan), supplements: Object.values(plan.supplements ?? {}),
+    ...page(rows, raw) };
 }
 
 function loadView(state, actor, raw, at) {
@@ -69,8 +75,9 @@ function loadView(state, actor, raw, at) {
   const occupied = selected.filter((row) => row.reservation);
   const rows = occupied.map((row) => {
     const plan = planOf(state, row.reservation.plan);
-    const overdue = (row.trial && row.trial.deadline <= at) || !planLive(state, plan, at) ||
-      !stationKeyUsable(state, row, at);
+    const live = row.trial ? activityOpen(state, plan, protocolOf(state, row.trial.protocol), at) :
+      planLive(state, plan, at);
+    const overdue = (row.trial && row.trial.deadline <= at) || !live || !stationKeyUsable(state, row, at);
     return { id: row.id, plan: plan.id, status: row.trial ? 'trial' : 'staged', overdue: Boolean(overdue) };
   });
   return { pool: pool.id, capacity: pool.trialLimit, occupied: rows.length,
@@ -107,12 +114,18 @@ function releaseEvidence(state, actor, raw, at) {
   authenticate(release.inspection, inspector.publicKey, 'inspector');
   ensure(stamp(release.artifact.body) === release.digest && release.report.manifest === release.digest,
     'attestation_binding', '检验凭据未指向原清单');
+  const active = protocolAt(state, release.family, at);
   return { id: release.id, version: release.version, manifest: release.digest, verified: true,
     eligible: releaseAvailable(state, release), received: release.received, quarantine: release.quarantine,
+    protocol: release.protocol, activeProtocol: active?.id ?? null,
+    coverage: active ? releaseCoverage(release, active) : null,
+    recertifications: (release.recertifications ?? []).map((row) => ({ protocol: row.protocol,
+      inspector: row.inspector, signedAt: row.report.signedAt, received: row.received, note: row.note })),
     signers: [supplier, inspector].map((key) => ({
       id: key.id, purpose: key.purpose, fingerprint: key.fingerprint, current: keyValid(key, at),
       withdrawal: key.withdrawal,
-    })), baseline: release.report.baseline, checks: release.report.checks };
+    })), baseline: release.report.baseline, checks: release.report.checks,
+    measurements: release.report.measurements };
 }
 
 function plansView(state, actor, raw, at) {
@@ -141,10 +154,26 @@ function isolationView(state, actor, raw) {
   return { station: station.id, current: station.isolation, ...page(entries, raw) };
 }
 
+function protocolViewOf(state, actor, raw, at) {
+  fields(raw, ['protocol']);
+  permit(state, actor, 'auditor');
+  const protocol = protocolOf(state, raw.protocol);
+  return { ...protocolView(protocol), applicable: protocolAt(state, protocol.family, at)?.id === protocol.id };
+}
+
+function protocolsView(state, actor, raw, at) {
+  fields(raw, [], ['family']);
+  permit(state, actor, 'auditor');
+  const rows = Object.values(state.protocols)
+    .filter((row) => raw.family === undefined || row.family === raw.family)
+    .map((row) => ({ ...protocolView(row), applicable: protocolAt(state, row.family, at)?.id === row.id }));
+  return { items: rows };
+}
+
 const views = {
   station: stationView, plan: planView, plans: plansView, 'pool-load': loadView,
   'slot-custody': slotCustody, 'station-isolations': isolationView, 'trial-proof': proofView, 'preview-impact': previewImpact,
-  eligibility: eligible, 'release-evidence': releaseEvidence,
+  eligibility: eligible, 'release-evidence': releaseEvidence, protocol: protocolViewOf, protocols: protocolsView,
 };
 
 export function query(state, actor, document, current) {

@@ -29,7 +29,9 @@ function stationIssues(state, station, expectedFloor, issue) {
     if (slot.confirmedAt === null && position !== station.reservation?.slot) issue('slot_reservation');
     if (slot.confirmedAt !== null && release) {
       const record = own(state.plans, slot.confirmation?.plan)?.progress[station.id];
-      if (!record || record.confirmed !== slot.confirmedAt || record.proof !== slot.confirmation.proof) {
+      const procedure = own(state.protocols, slot.confirmation?.protocol);
+      if (!record || record.confirmed !== slot.confirmedAt || record.proof !== slot.confirmation.proof ||
+        !procedure || procedure.family !== station.family) {
         issue('slot_custody');
       }
     }
@@ -39,29 +41,37 @@ function stationIssues(state, station, expectedFloor, issue) {
     const plan = own(state.plans, station.reservation.plan);
     const progress = plan?.progress[station.id];
     const candidate = station.slots[station.reservation.slot];
+    const recheck = station.reservation.recertification;
     if (station.blocked || !candidate || candidate.confirmedAt !== null || candidate.release !== plan?.release ||
       progress?.stage !== station.reservation.stage ||
-      progress?.status !== (station.trial ? 'trial' : 'staged')) issue('reservation');
+      progress?.status !== (station.trial ? 'trial' : 'staged') ||
+      (recheck && (recheck.stage !== station.reservation.stage ||
+        !own(state.protocols, recheck.protocol) || recheck.at < (progress?.staged ?? 0)))) issue('reservation');
   } else if (station.trial) {
     issue('reservation');
   }
   if (station.trial) {
     const trial = station.trial;
+    const protocol = own(state.protocols, trial.protocol);
     if (station.boot !== trial.slot || station.reservation?.plan !== trial.plan ||
-      !availableSlot(state, station.slots[trial.previous]) || trial.deadline <= trial.activated) issue('trial');
+      !availableSlot(state, station.slots[trial.previous]) || trial.deadline <= trial.activated ||
+      !protocol || protocol.family !== station.family ||
+      !(trial.activated >= protocol.starts && trial.activated < protocol.ends)) issue('trial');
   } else if (station.boot && !availableSlot(state, boot)) {
     issue('untrusted_active');
   }
 }
 
 function planIssues(state, plan, issue) {
-  const { pool, release, manifest, cohort, pilots, minimum, concurrent, starts, ends } = plan;
-  if (stamp({ pool, release, manifest, cohort, pilots, minimum, concurrent, starts, ends }) !== plan.fingerprint) {
+  const { pool, release, manifest, protocol, cohort, pilots, minimum, concurrent, starts, ends } = plan;
+  if (stamp({ pool, release, manifest, protocol, cohort, pilots, minimum, concurrent, starts, ends }) !== plan.fingerprint) {
     issue('plan_fingerprint');
   }
   const entry = own(state.releases, plan.release);
   if (!entry || entry.digest !== manifest) issue('plan_manifest');
   if (!plan.freeze && !releaseAvailable(state, entry)) issue('plan_freeze');
+  const procedure = own(state.protocols, plan.protocol);
+  if (!procedure || procedure.family !== entry?.family) issue('plan_protocol');
   for (const [id, work] of Object.entries(plan.progress)) {
     const station = own(state.stations, id);
     if (!station || !cohort.includes(id) || station.pool !== plan.pool) {

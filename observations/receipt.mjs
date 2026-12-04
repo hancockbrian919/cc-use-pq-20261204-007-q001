@@ -1,5 +1,6 @@
 import { releaseOf } from '../catalog/releases.mjs';
-import { planLive, planOf, recordProgress } from '../campaign/plan.mjs';
+import { protocolOf } from '../catalog/protocols.mjs';
+import { activityOpen, planOf, recordProgress } from '../campaign/plan.mjs';
 import { parseEnvelope } from '../protocol/signature.mjs';
 import { digest, ensure, fields, flag, int, named, option, own, phrase, stamp, time } from '../protocol/value.mjs';
 import { stationKeyUsable, stationOf, stationRole } from '../stations/slots.mjs';
@@ -9,7 +10,7 @@ import { familyOf } from '../trust/scope.mjs';
 export const channels = ['profile', 'latency', 'loss'];
 
 function parseObservation(raw) {
-  fields(raw, ['station', 'trial', 'release', 'nonce', 'channel', 'observed', 'evidence']);
+  fields(raw, ['station', 'trial', 'release', 'nonce', 'protocol', 'channel', 'observed', 'evidence']);
   const channel = option(raw.channel, channels);
   const evidence = raw.evidence;
   if (channel === 'profile') {
@@ -18,38 +19,44 @@ function parseObservation(raw) {
     flag(evidence.isolated);
   } else {
     fields(evidence, ['value']);
-    int(evidence.value, 0, channel === 'loss' ? 10000 : 120000);
+    int(evidence.value, 0, 120000);
   }
   return { station: named(raw.station), trial: named(raw.trial), release: named(raw.release),
-    nonce: digest(raw.nonce), channel, observed: time(raw.observed), evidence };
+    nonce: digest(raw.nonce), protocol: named(raw.protocol), channel, observed: time(raw.observed), evidence };
 }
 
-export function observationMatches(entry, family, release) {
+// The verdict of a receipt is always re-derived from the procedure the trial was
+// started under. Latency and loss readings are in the procedure's own unit and
+// measurement conditions; there is no family-wide reading that could be reused.
+export function observationMatches(entry, protocol, release) {
   switch (entry.channel) {
     case 'profile': return entry.evidence.manifest === release.digest && entry.evidence.isolated;
-    case 'latency': return entry.evidence.value <= family.latency;
-    case 'loss': return entry.evidence.value <= family.loss;
+    case 'latency': return entry.evidence.value <= protocol.measures.latency.threshold;
+    case 'loss': return entry.evidence.value <= protocol.measures.loss.threshold;
   }
 }
 
 export function recordObservation(state, actor, raw, ctx) {
   fields(raw, ['kind', 'receipt']);
   const envelope = parseEnvelope(raw.receipt);
-  const entry = parseObservation(envelope.body);
+  const body = envelope.body;
+  const entry = parseObservation(body);
   const station = stationOf(state, entry.station);
   stationRole(state, actor, station, 'operator');
   const trial = station.trial;
   ensure(trial && trial.id === entry.trial && trial.release === entry.release &&
     entry.nonce === trial.nonce, 'trial_binding', '回证未指向当次启动');
+  ensure(entry.protocol === trial.protocol, 'protocol_mismatch', '回证所引规程与本次启动不符');
   ensure(entry.observed >= trial.activated && entry.observed <= ctx.now && ctx.now < trial.deadline,
     'trial_clock', '回证现场时间或收录时间超出试启窗口');
   ensure(!own(trial.samples, entry.channel), 'trial_duplicate', '同一启动通道已收录回证');
   const plan = planOf(state, trial.plan);
-  ensure(planLive(state, plan, ctx.now), 'trial_state', '试启已停止接收现场证据');
+  ensure(activityOpen(state, plan, protocolOf(state, trial.protocol), ctx.now), 'trial_state',
+    '试启已停止接收现场证据');
   const signer = trustedEnvelope(state, envelope, 'station', station.family, entry.observed, ctx.now, station.key);
-  const family = familyOf(state, station.family);
+  const protocol = protocolOf(state, trial.protocol);
   const release = releaseOf(state, trial.release);
-  const passed = observationMatches(entry, family, release);
+  const passed = observationMatches(entry, protocol, release);
   const sample = { ...entry, passed, actor, key: signer.id, received: ctx.now, receipt: envelope };
   trial.samples[entry.channel] = sample;
   return { station, trial, sample };
@@ -72,7 +79,8 @@ export function confirmTrial(state, actor, raw, ctx) {
   ensure(actor !== trial.actor && actor !== entry.stagedBy && actor !== plan.owner &&
     !Object.values(trial.samples).some((sample) => sample.actor === actor),
   'confirmation_independent', '试启复核人员须独立于预装、现场回证及工作单申请');
-  ensure(ctx.now < trial.deadline && planLive(state, plan, ctx.now) &&
+  ensure(ctx.now < trial.deadline &&
+    activityOpen(state, plan, protocolOf(state, trial.protocol), ctx.now) &&
     stationKeyUsable(state, station, ctx.now) && observationStatus(trial).complete,
     'confirmation_evidence', '现场证据不足或已过复核窗口');
   const slot = station.slots[trial.slot];
@@ -83,8 +91,8 @@ export function confirmTrial(state, actor, raw, ctx) {
   station.reservation = null;
   station.trial = null;
   const proof = stamp(trial.samples);
-  slot.confirmation = { plan: plan.id, trial: trial.id, proof };
+  slot.confirmation = { plan: plan.id, trial: trial.id, proof, protocol: trial.protocol };
   recordProgress(plan, station, { status: 'confirmed', confirmed: ctx.now, confirmedBy: actor,
-    note: phrase(raw.note), proof, samples: trial.samples });
-  return { id: station.id, plan: plan.id, boot: station.boot, floor: station.floor, proof };
+    note: phrase(raw.note), proof, protocol: trial.protocol, samples: trial.samples });
+  return { id: station.id, plan: plan.id, boot: station.boot, floor: station.floor, protocol: trial.protocol, proof };
 }

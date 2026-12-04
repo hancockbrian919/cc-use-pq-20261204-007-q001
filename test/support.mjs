@@ -1,4 +1,4 @@
-import { at, keyPair, keyReceipt, observation, packageDocuments, plan, roster } from '../examples/fixture.mjs';
+import { at, keyPair, keyReceipt, observation, packageDocuments, plan, protocol, roster } from '../examples/fixture.mjs';
 import { query } from '../inspection/views.mjs';
 import { Ledger } from '../storage/ledger.mjs';
 
@@ -11,6 +11,7 @@ export function setup(file = ':memory:', options = {}) {
   const site = roster();
   options.roster?.(site);
   put('init', 'admin', 0, { kind: 'initialize', roster: site });
+  put(options.protocolId ?? 'proc-1', 'admin', options.protocolSeconds ?? 1, protocol(options.protocolChange));
   const known = {};
   for (const id of ['supplier', 'inspector', 'bench-a', 'bench-b', 'bench-c', 'bench-d', 'bench-e']) {
     const key = keyPair(id + '-key');
@@ -57,6 +58,9 @@ export function setup(file = ':memory:', options = {}) {
     approve(work);
     return { pkg, work };
   }
+  const supplement = (p, station, procedure, seconds, data, captured = seconds, by = 'operator') => put(
+    'suppl-' + procedure + '-' + station, by, seconds,
+    { kind: 'supplement', plan: p.id, station, procedure, capturedAt: at(captured), evidence: data });
   return { db, put, submit, view, known, packageFor, accept, propose, approve, stage, activate, observe,
-    sample, confirm, expand, checkpoint, basic };
+    sample, confirm, expand, supplement, checkpoint, basic };
 }

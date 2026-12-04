@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { at, directory, keyPair, keyReceipt, observation, packageDocuments, plan, roster } from './fixture.mjs';
+import { at, directory, keyPair, keyReceipt, observation, packageDocuments, plan, protocol, roster } from './fixture.mjs';
 
 const entry = fileURLToPath(new URL('../cli/bench.mjs', import.meta.url));
 
@@ -21,6 +21,7 @@ directory((location) => {
   };
   const view = (actor, seconds, name, args) => run('query', actor, [at(seconds), '-'], { view: name, args });
   run('init', 'admin', [at(0), 'init', '-'], roster());
+  put('proc-1', 'admin', 1, protocol());
   const keys = Object.fromEntries(['supplier', 'inspector', 'bench-a', 'bench-b', 'bench-c'].map((id) => [id, keyPair(id + '-key')]));
   for (const [id, key] of Object.entries(keys)) put(key.id, 'admin', 1, keyReceipt(id.startsWith('bench-') ? 'station' : id, key));
   for (const id of ['bench-a', 'bench-b', 'bench-c']) {

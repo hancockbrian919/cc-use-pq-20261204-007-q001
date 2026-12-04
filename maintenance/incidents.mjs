@@ -1,4 +1,5 @@
-import { freezePlan, planOf, planLive } from '../campaign/plan.mjs';
+import { activityOpen, freezePlan, planOf, planLive } from '../campaign/plan.mjs';
+import { protocolOf } from '../catalog/protocols.mjs';
 import { releaseAvailable, releaseOf, suspendRelease } from '../catalog/releases.mjs';
 import { ensure, fields, own, page, phrase } from '../protocol/value.mjs';
 import { stationKeyUsable, availableSlot, stationOf, stationRole } from '../stations/slots.mjs';
@@ -82,7 +83,9 @@ export function stopTrial(state, actor, raw, ctx) {
 function scheduledCause(state, station, now) {
   if (!station.reservation) return null;
   const plan = planOf(state, station.reservation.plan);
-  if (!planLive(state, plan, now)) return 'plan-closed';
+  const live = station.trial ? activityOpen(state, plan, protocolOf(state, station.trial.protocol), now) :
+    planLive(state, plan, now);
+  if (!live) return 'plan-closed';
   if (station.trial && station.trial.deadline <= now) return 'trial-timeout';
   if (!stationKeyUsable(state, station, now)) return 'station-key-inactive';
   return null;

@@ -52,21 +52,32 @@ export function packageDocuments(id, version, supplier, inspector, options = {})
   const manifest = { id, family: 'link-bench', version, creator: '合成试制组', signedAt: at(5), files, ...options.manifest };
   const report = { release: id, manifest: stamp(manifest), signedAt: at(6), baseline: stamp({ local: 'reference' }),
     measurements: { latency: 19, loss: 2 }, checks: ['isolation', 'format', 'startup'].map((check) => ({ check, passed: true })),
-    note: '合成材料的独立检测', ...options.report };
+    protocol: 'proc-1', note: '合成材料的独立检测', ...options.report };
   return { action: { kind: 'accept-release', artifact: evidence(supplier, 'supplier', manifest),
     inspection: evidence(inspector, 'inspector', report) },
   files: buffers.map(([path, buffer]) => ({ path, content: buffer.toString('base64') })), manifest };
 }
 
 export function plan(release, options = {}) {
-  return { kind: 'submit-plan', pool: 'east', release, stations: ['bench-a', 'bench-b', 'bench-c'],
-    pilots: ['bench-a'], minimum: 1, concurrent: 1, starts: at(20), ends: at(300),
-    note: '分批启用合成配置', ...options };
+  return { kind: 'submit-plan', pool: 'east', release, protocol: 'proc-1',
+    stations: ['bench-a', 'bench-b', 'bench-c'], pilots: ['bench-a'], minimum: 1, concurrent: 1,
+    starts: at(20), ends: at(300), note: '分批启用合成配置', ...options };
+}
+
+export function protocol(options = {}) {
+  return {
+    kind: 'approve-protocol', family: 'link-bench', version: 1,
+    measures: {
+      latency: { unit: 'ms', method: '合成往返时延，五个样本取中位数', conditions: '空载，常温', threshold: 25 },
+      loss: { unit: 'per-10000', method: '合成帧丢失率，按万分比计', conditions: '持续一分钟', threshold: 10 },
+    },
+    starts: at(3), ends: at(1800), note: '合成量测规程', ...options,
+  };
 }
 
 export function observation(key, trial, release, channel, seconds, evidenceBody) {
-  const body = { trial: trial.trial, station: trial.station, release, nonce: trial.nonce, channel,
-    observed: at(seconds), evidence: evidenceBody };
+  const body = { trial: trial.trial, station: trial.station, release, nonce: trial.nonce,
+    protocol: trial.protocol ?? 'proc-1', channel, observed: at(seconds), evidence: evidenceBody };
   return { kind: 'observe', receipt: evidence(key, 'station', body) };
 }
 
